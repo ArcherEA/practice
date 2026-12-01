@@ -50,7 +50,7 @@ services:
   # MinIO's community repository is archived (see docs/DECISIONS.md D14). The backend
   # only speaks the S3 API, so this can be swapped for any S3 server.
   storage:
-    image: chrislusf/seaweedfs:4.54
+    image: chrislusf/seaweedfs:4.55
     command:
       - mini
       - -dir=/data
@@ -71,7 +71,7 @@ services:
 
   # One-shot: makes sure the bucket exists and lets the browser PUT/GET from FRONTEND_HOST.
   storage-init:
-    image: amazon/aws-cli:2.42.1
+    image: amazon/aws-cli:2.42.2
     depends_on:
       storage:
         condition: service_healthy
