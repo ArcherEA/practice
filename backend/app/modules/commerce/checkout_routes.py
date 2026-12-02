@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from app.api.deps import CurrentUser, SessionDep
+from app.core.client_ip import get_client_ip
 from app.modules.commerce import orders, payments
 from app.modules.commerce.deps import OptionalUser
 from app.modules.commerce.order_schemas import (
@@ -54,7 +55,7 @@ def create_checkout(
     """
     if not gateway.is_configured():
         raise HTTPException(status_code=503, detail="Payments are not configured")
-    ip = request.client.host if request.client else None
+    ip = get_client_ip(request)
     reserved = orders.reserve(
         session, user=user, key=orders.client_key(user, ip), data=data
     )

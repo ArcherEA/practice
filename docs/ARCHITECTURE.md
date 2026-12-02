@@ -408,7 +408,7 @@ when the client sent `expected_price`), `slot_unavailable`; 422 for a malformed 
 `mode=payment`, inline `price_data`, order id and number in `metadata`, `customer_email` for logged-in buyers, `expires_at` = end
 of the hold (hold minutes + 60 s margin, since Stripe wants at least 30 minutes), an idempotency key per order; **shipping
 address collection and the flat rate are added only when the cart has a physical item** (a currency without a configured rate
-ships free but still collects the address). Return URLs on `FRONTEND_HOST`: `/shop/checkout/success?session_id={CHECKOUT_SESSION_ID}`
+ships free but still collects the address). Visitor address for the rate limit: `app/core/client_ip.py` (`request.client.host`, which uvicorn takes from `X-Forwarded-For` because compose sets `FORWARDED_ALLOW_IPS` for the Traefik-only backend; on Vercel, when `VERCEL` is set, `x-vercel-forwarded-for`, then `x-real-ip`, then `x-forwarded-for`; headers are ignored elsewhere). Return URLs on `FRONTEND_HOST`: `/shop/checkout/success?session_id={CHECKOUT_SESSION_ID}`
 and `/shop/cart` (the pages are task 028).
 
 **`POST /commerce/stripe/webhook`** (no auth; the SDK's own signature check on the raw body, 5 minute tolerance; bad or missing
