@@ -125,6 +125,92 @@ class Settings(BaseSettings):
     # Digital product files (admin uploads) may be bigger than UPLOAD_MAX_BYTES.
     PRODUCT_FILE_MAX_BYTES: int = 100 * 1024**2
 
+    # Stripe (task 027). Empty -> checkout and the webhook answer 503.
+    STRIPE_SECRET_KEY: str | None = None
+    STRIPE_WEBHOOK_SECRET: str | None = None
+    # Flat shipping per currency in minor units, e.g. "usd:500,eur:450"; used when the cart has
+    # physical items. A currency without a rate ships for free.
+    SHIPPING_FLAT_RATES: Annotated[dict[str, int], NoDecode] = {}
+    # Countries Stripe Checkout accepts shipping addresses from (ISO 3166 alpha-2).
+    SHIPPING_COUNTRIES: Annotated[list[str], NoDecode] = [
+        "US",
+        "CA",
+        "GB",
+        "IE",
+        "AU",
+        "NZ",
+        "DE",
+        "AT",
+        "CH",
+        "FR",
+        "BE",
+        "NL",
+        "LU",
+        "ES",
+        "PT",
+        "IT",
+        "DK",
+        "SE",
+        "NO",
+        "FI",
+        "PL",
+    ]
+    # How long stock stays reserved for a started checkout (Stripe needs at least 30 minutes).
+    CHECKOUT_HOLD_MINUTES: int = 30
+    # Checkouts started per user (or IP when anonymous) per hour -> HTTP 429.
+    CHECKOUTS_PER_HOUR: int = 20
+
+    @field_validator("STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", mode="before")
+    @classmethod
+    def _clean_stripe_secret(cls, value: str | None) -> str | None:
+        return value.strip() if isinstance(value, str) and value.strip() else None
+
+    @field_validator("SHIPPING_FLAT_RATES", mode="before")
+    @classmethod
+    def _parse_shipping_rates(cls, value: str | dict[str, int]) -> dict[str, int]:
+        if isinstance(value, dict):
+            return {code.strip().lower(): int(v) for code, v in value.items()}
+        rates: dict[str, int] = {}
+        for part in value.split(","):
+            if not part.strip():
+                continue
+            code, _, amount = part.partition(":")
+            code = code.strip().lower()
+            if not _CURRENCY_CODE.fullmatch(code) or not amount.strip().isdigit():
+                raise ValueError(
+                    f"Invalid SHIPPING_FLAT_RATES entry '{part.strip()}'. "
+                    "Use currency:amount in minor units, e.g. usd:500,eur:450."
+                )
+            rates[code] = int(amount)
+        return rates
+
+    @field_validator("SHIPPING_COUNTRIES", mode="before")
+    @classmethod
+    def _parse_shipping_countries(cls, value: str | list[str]) -> list[str]:
+        items = value.split(",") if isinstance(value, str) else value
+        codes = [item.strip().upper() for item in items if item.strip()]
+        bad = [c for c in codes if not re.fullmatch(r"[A-Z]{2}", c)]
+        if not codes or bad:
+            raise ValueError(
+                "SHIPPING_COUNTRIES needs 2-letter country codes such as US,DE,GB"
+            )
+        return list(dict.fromkeys(codes))
+
+    @field_validator("CHECKOUT_HOLD_MINUTES")
+    @classmethod
+    def _hold_minutes_range(cls, value: int) -> int:
+        # Stripe: a Checkout Session lives 30 minutes to 24 hours.
+        if not 30 <= value <= 1380:
+            raise ValueError("CHECKOUT_HOLD_MINUTES must be between 30 and 1380")
+        return value
+
+    @field_validator("CHECKOUTS_PER_HOUR")
+    @classmethod
+    def _positive_checkout_limit(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("CHECKOUTS_PER_HOUR must be at least 1")
+        return value
+
     @field_validator("STORE_CURRENCIES", mode="before")
     @classmethod
     def _parse_currencies(cls, value: str | list[str]) -> list[str]:
@@ -171,6 +257,13 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"STORE_DEFAULT_CURRENCY '{self.STORE_DEFAULT_CURRENCY}' must be one "
                 f"of STORE_CURRENCIES ({', '.join(self.STORE_CURRENCIES)})"
+            )
+        unknown = [
+            c for c in self.SHIPPING_FLAT_RATES if c not in self.STORE_CURRENCIES
+        ]
+        if unknown:
+            raise ValueError(
+                f"SHIPPING_FLAT_RATES has currencies that are not in STORE_CURRENCIES: {', '.join(unknown)}"
             )
         return self
 

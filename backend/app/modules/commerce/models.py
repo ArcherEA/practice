@@ -161,3 +161,152 @@ class ServiceSlot(SQLModel, table=True):
     is_active: bool = Field(
         default=True, sa_column_kwargs={"nullable": False, "server_default": "true"}
     )
+
+
+class OrderStatus(StrEnum):
+    pending = "pending"  # created, waiting for the Stripe payment
+    paid = "paid"
+    fulfilled = "fulfilled"  # set by task 028 (shipped / delivered)
+    cancelled = "cancelled"
+    expired = "expired"  # not paid in time; holds released
+    refunded = "refunded"
+    partially_refunded = "partially_refunded"
+
+
+# Statuses in which the goods were really sold (seats are gone).
+SOLD_STATUSES = (
+    OrderStatus.paid,
+    OrderStatus.fulfilled,
+    OrderStatus.partially_refunded,
+)
+
+
+class Order(SQLModel, table=True):
+    """One checkout. Prices and texts are copied (`OrderLine`), never re-read from the catalog."""
+
+    __tablename__ = "shop_order"
+    __table_args__ = (
+        CheckConstraint(
+            "subtotal >= 0 AND shipping >= 0 AND total >= 0 AND refunded_amount >= 0",
+            name="ck_order_amounts",
+        ),
+    )
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    # Public, human-readable number such as ORD-7K3M9QXA.
+    number: str = Field(unique=True, index=True, max_length=20)
+    # Null for guests; set to null when the account is deleted (the order is kept).
+    user_id: uuid.UUID | None = Field(
+        default=None, foreign_key="user.id", ondelete="SET NULL", index=True
+    )
+    # Guests: filled from Stripe when the payment succeeds.
+    email: str | None = Field(default=None, max_length=255)
+    currency: str = Field(max_length=3)
+    status: OrderStatus = Field(
+        default=OrderStatus.pending,
+        sa_type=String(20),
+        sa_column_kwargs={"nullable": False, "server_default": "pending"},
+        index=True,
+    )
+    subtotal: int = Field(sa_type=BigInteger)
+    shipping: int = Field(sa_type=BigInteger, sa_column_kwargs={"server_default": "0"})
+    total: int = Field(sa_type=BigInteger)
+    # Money given back so far (from the Stripe `charge.refunded` events).
+    refunded_amount: int = Field(
+        default=0, sa_type=BigInteger, sa_column_kwargs={"server_default": "0"}
+    )
+    # Name and address as Stripe collected them (physical orders only).
+    shipping_address: dict[str, object] | None = Field(default=None, sa_type=JSONB)
+    stripe_session_id: str | None = Field(
+        default=None, unique=True, index=True, max_length=255
+    )
+    stripe_payment_intent_id: str | None = Field(
+        default=None, index=True, max_length=255
+    )
+    # SHA-256 of the guest access token (the token itself is only sent by email).
+    access_token_hash: str | None = Field(
+        default=None, unique=True, index=True, max_length=64
+    )
+    # "u:<user id>" or "ip:<hash>": what the checkout rate limit counts.
+    client_key: str = Field(max_length=80, index=True)
+    created_at: datetime = Field(
+        default_factory=get_datetime_utc, sa_type=DateTime(timezone=True), index=True
+    )
+    # End of the hold and of the Stripe session.
+    expires_at: datetime = Field(sa_type=DateTime(timezone=True))
+    paid_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+
+
+class OrderLine(SQLModel, table=True):
+    __tablename__ = "order_line"
+    __table_args__ = (CheckConstraint("quantity >= 1", name="ck_order_line_quantity"),)
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    order_id: uuid.UUID = Field(
+        foreign_key="shop_order.id", ondelete="CASCADE", index=True
+    )
+    # Catalog references; null when the catalog row is deleted (the snapshot stays).
+    product_id: uuid.UUID | None = Field(
+        default=None, foreign_key="product.id", ondelete="SET NULL", index=True
+    )
+    variant_id: uuid.UUID | None = Field(
+        default=None, foreign_key="product_variant.id", ondelete="SET NULL", index=True
+    )
+    slot_id: uuid.UUID | None = Field(
+        default=None, foreign_key="service_slot.id", ondelete="SET NULL", index=True
+    )
+    # --- snapshot at checkout time ---
+    product_type: ProductType = Field(sa_type=String(20), nullable=False)
+    title: str = Field(max_length=255)
+    option_values: dict[str, str] = Field(
+        default_factory=dict,
+        sa_type=JSONB,
+        sa_column_kwargs={"nullable": False, "server_default": "{}"},
+    )
+    sku: str = Field(max_length=64)
+    unit_price: int = Field(sa_type=BigInteger)
+    quantity: int
+    slot_starts_at: datetime | None = Field(
+        default=None, sa_type=DateTime(timezone=True)
+    )
+    slot_ends_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+
+
+class StockHold(SQLModel, table=True):
+    """Stock or seats reserved for a pending order until `expires_at`.
+
+    An expired row no longer counts, so a missed webhook never locks stock forever.
+    """
+
+    __tablename__ = "stock_hold"
+    __table_args__ = (
+        CheckConstraint("quantity >= 1", name="ck_stock_hold_quantity"),
+        CheckConstraint(
+            "variant_id IS NOT NULL OR slot_id IS NOT NULL", name="ck_stock_hold_target"
+        ),
+    )
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    order_id: uuid.UUID = Field(
+        foreign_key="shop_order.id", ondelete="CASCADE", index=True
+    )
+    variant_id: uuid.UUID | None = Field(
+        default=None, foreign_key="product_variant.id", ondelete="CASCADE", index=True
+    )
+    slot_id: uuid.UUID | None = Field(
+        default=None, foreign_key="service_slot.id", ondelete="CASCADE", index=True
+    )
+    quantity: int
+    expires_at: datetime = Field(sa_type=DateTime(timezone=True), index=True)
+
+
+class StripeEvent(SQLModel, table=True):
+    """Ids of the webhook events already processed (idempotency)."""
+
+    __tablename__ = "stripe_event"
+
+    id: str = Field(primary_key=True, max_length=255)
+    type: str = Field(max_length=100)
+    received_at: datetime = Field(
+        default_factory=get_datetime_utc, sa_type=DateTime(timezone=True)
+    )

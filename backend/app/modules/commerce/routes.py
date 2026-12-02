@@ -11,7 +11,9 @@ from fastapi import APIRouter, Query
 from app.api.deps import SessionDep
 from app.modules.commerce import service
 from app.modules.commerce.admin_routes import router as admin_router
+from app.modules.commerce.checkout_routes import router as checkout_router
 from app.modules.commerce.models import ProductType
+from app.modules.commerce.order_admin_routes import router as order_admin_router
 from app.modules.commerce.schemas import (
     ProductCategoriesPublic,
     ProductDetail,
@@ -21,6 +23,8 @@ from app.modules.commerce.schemas import (
 
 router = APIRouter(prefix="/commerce", tags=["commerce"])
 router.include_router(admin_router)
+router.include_router(order_admin_router)
+router.include_router(checkout_router)
 
 Skip = Annotated[int, Query(ge=0)]
 Limit = Annotated[int, Query(ge=1, le=100)]

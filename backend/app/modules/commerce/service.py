@@ -24,7 +24,7 @@ from app.core.roles import UserRole, has_role
 from app.core.slugs import unique_slug
 from app.core.storage import Storage
 from app.models import File, FileStatus, User, get_datetime_utc
-from app.modules.commerce import money
+from app.modules.commerce import availability, money
 from app.modules.commerce.models import (
     Product,
     ProductCategory,
@@ -167,7 +167,7 @@ def get_own_pending_product_file(
 
 # Product slugs that would collide with the storefront's static pages
 # (`/shop/cart`, `/shop/category/<slug>`); treated as taken, so they get a suffix.
-RESERVED_PRODUCT_SLUGS = frozenset({"cart", "category"})
+RESERVED_PRODUCT_SLUGS = frozenset({"cart", "category", "checkout"})
 
 
 def _slug_for(
@@ -825,15 +825,14 @@ def delete_slot(session: Session, slot: ServiceSlot) -> None:
     session.commit()
 
 
-def remaining_capacity(slot: ServiceSlot) -> int:
-    """Seats left. Sold and held seats are subtracted once checkout exists (task 027)."""
-    return slot.capacity
-
-
 def _upcoming_slots(
     session: Session, product_ids: Sequence[uuid.UUID]
-) -> dict[uuid.UUID, list[ServiceSlot]]:
-    result: dict[uuid.UUID, list[ServiceSlot]] = defaultdict(list)
+) -> dict[uuid.UUID, list[tuple[ServiceSlot, int]]]:
+    """Active future slots that still have seats, as `(slot, seats left)`.
+
+    Seats left = capacity - sold - held (see `availability`).
+    """
+    result: dict[uuid.UUID, list[tuple[ServiceSlot, int]]] = defaultdict(list)
     if not product_ids:
         return result
     slots = session.exec(
@@ -845,9 +844,10 @@ def _upcoming_slots(
         )
         .order_by(col(ServiceSlot.starts_at))
     ).all()
+    left = availability.remaining_for_slots(session, slots, now())
     for slot in slots:
-        if remaining_capacity(slot) > 0:
-            result[slot.product_id].append(slot)
+        if left[slot.id] > 0:
+            result[slot.product_id].append((slot, left[slot.id]))
     return result
 
 
@@ -988,8 +988,9 @@ def list_products_admin(
 # --- public catalog ---
 
 
-def _in_stock(variant: Variant) -> bool:
-    return variant.stock is None or variant.stock > 0
+def _in_stock(remaining: int | None) -> bool:
+    """`remaining` is None for unlimited stock."""
+    return remaining is None or remaining > 0
 
 
 def list_products_public(
@@ -1033,6 +1034,9 @@ def list_products_public(
     prices = _prices_by_variant(
         session, [v.id for vs in variants_by_product.values() for v in vs], currency
     )
+    left = availability.remaining_for_variants(
+        session, [v for vs in variants_by_product.values() for v in vs], now()
+    )
     service_ids = [p.id for p in products if p.type == ProductType.service]
     slots = _upcoming_slots(session, service_ids)
     categories = {
@@ -1051,7 +1055,7 @@ def list_products_public(
         sellable = [
             v
             for v in variants_by_product.get(product.id, [])
-            if prices.get(v.id) and _in_stock(v)
+            if prices.get(v.id) and _in_stock(left[v.id])
         ]
         if product.type == ProductType.service and not slots.get(product.id):
             sellable = []
@@ -1095,10 +1099,11 @@ def to_product_detail(
     prices = _prices_by_variant(session, [v.id for v in variants], currency)
     slots = _upcoming_slots(session, [product.id]).get(product.id, [])
     has_slots = product.type != ProductType.service or bool(slots)
+    left = availability.remaining_for_variants(session, variants, now())
     offers: list[VariantOffer] = []
     for variant in variants:
         row = prices.get(variant.id, [])
-        in_stock = _in_stock(variant) and has_slots
+        in_stock = _in_stock(left[variant.id]) and has_slots
         offers.append(
             VariantOffer(
                 id=variant.id,
@@ -1108,7 +1113,9 @@ def to_product_detail(
                 price=row[0].amount if row else None,
                 available=bool(row) and in_stock,
                 in_stock=in_stock,
-                stock=variant.stock if product.type == ProductType.physical else None,
+                stock=left[variant.id]
+                if product.type == ProductType.physical
+                else None,
             )
         )
     live = _live_image_ids(session, [product])
@@ -1140,9 +1147,9 @@ def to_product_detail(
                 starts_at=s.starts_at,
                 ends_at=s.ends_at,
                 capacity=s.capacity,
-                remaining=remaining_capacity(s),
+                remaining=seats,
             )
-            for s in slots
+            for s, seats in slots
         ],
         store_timezone=settings.STORE_TIMEZONE,
     )

@@ -298,7 +298,7 @@ profile data leaks; the SPA shows its own not-found page). Profiles are **not** 
 Enable with `MODULES=items,commerce` (no dependency on other modules). Product decisions: D20 (what we sell, currencies,
 bookings), D21 (Stripe, task 027). Code: `app/modules/commerce/` (`models.py`, `schemas.py`, `money.py`, `service.py`,
 `routes.py` public, `admin_routes.py`); routes under `/api/v1/commerce` (public) and `/api/v1/commerce/admin` (admin).
-Checkout, orders and emails come in tasks 027/028; this task is the catalog only.
+Checkout, orders and webhooks are task 027 (below); the order UI, downloads and emails are task 028.
 
 **Data model** (tables always exist; one migration; plain VARCHAR enums; money as **integer minor units**):
 | Table | Columns / notes |
@@ -345,8 +345,7 @@ and `available`), `GET /commerce/products/{slug}?currency=eur` (description with
 `price` in the requested currency, `available` = priced **and** in stock, `in_stock`, `stock` for physical products only,
 upcoming active slots with `capacity` and `remaining`). `?currency=` defaults to the store default and must be in
 `STORE_CURRENCIES` (422 otherwise). A variant without a price in that currency is returned with `price: null,
-available: false`. `remaining` equals `capacity` until checkout exists (sold + held seats are subtracted in task 027;
-`service.remaining_capacity`). Product images are the stable `/api/v1/files/{id}/content` URLs; an image file that was
+available: false`. `remaining` = capacity - seats of sold orders - active holds (`availability.py`); a fully booked slot is not listed. Product images are the stable `/api/v1/files/{id}/content` URLs; an image file that was
 deleted simply disappears from the product. The private download file is never part of any public response.
 
 **Digital product files:** admins upload with the presigned flow of task 006 through `POST /commerce/admin/files`
@@ -374,6 +373,62 @@ price the visitor saw, to flag changes). Names, prices and availability are neve
 again by slug (one request per product, `staleTime: 0`) and flags unavailable lines, too-high quantities and changed prices.
 All storage access is wrapped in try/catch (blocked storage keeps the cart in memory for the page view). Checkout is disabled
 until tasks 027/028.
+
+**Checkout, orders and Stripe (task 027).** Product decisions: D20, D21. Code: `payments.py` (the **only** module that imports
+`stripe`; a `PaymentsGateway` interface that tests replace with a fake through the `get_payments` dependency), `availability.py`
+(stock, holds, row locks), `orders.py` (checkout, webhook, order reads, housekeeping), `checkout_routes.py`,
+`order_admin_routes.py`, `events.py` (in-process `order_paid` / `order_refunded` hooks for task 028), `order_schemas.py`.
+Settings: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `SHIPPING_FLAT_RATES`, `SHIPPING_COUNTRIES`, `CHECKOUT_HOLD_MINUTES`,
+`CHECKOUTS_PER_HOUR` (see `docs/deploy-vercel.md`; local test: `docs/STRIPE-TESTING.md`).
+
+| Table | Columns / notes |
+|---|---|
+| `shop_order` | `number` (public, `ORD-` + 8 characters, unique), `user_id` -> user SET NULL (null = guest), `email`, `currency`, `status` pending, paid, fulfilled, cancelled, expired, refunded or partially_refunded, `subtotal`, `shipping`, `total`, `refunded_amount` (integer minor units), `shipping_address` JSONB (as Stripe collected it), `stripe_session_id` (unique), `stripe_payment_intent_id`, `access_token_hash` (SHA-256 of the guest token, unique), `client_key` (rate limit: `u:<user id>` or `ip:<hash of the address>`), `created_at`, `expires_at`, `paid_at` |
+| `order_line` | `order_id` CASCADE; `product_id`, `variant_id`, `slot_id` -> SET NULL (the catalog row may go, the order stays); **snapshot**: `product_type`, `title`, `option_values`, `sku`, `unit_price`, `quantity`, `slot_starts_at/ends_at` |
+| `stock_hold` | `order_id` CASCADE, `variant_id` and/or `slot_id` CASCADE, `quantity`, `expires_at` (indexed). Active while `expires_at` is in the future |
+| `stripe_event` | `id` = Stripe event id (primary key), `type`, `received_at`; inserted in the same transaction as the event's changes |
+
+**Availability and holds.** A physical variant's `stock` is a counter of units left: it goes down when the order is **paid**; until
+then a `stock_hold` reserves the units. Remaining = `stock` - active holds (None = unlimited, no hold needed). A slot's remaining =
+`capacity` - seats on lines of sold orders (paid, fulfilled, partially refunded; a full refund frees them) - active holds.
+Checkout first takes `SELECT ... FOR UPDATE` row locks on the variants, then the slots (each ordered by id, so no deadlocks),
+then computes availability and inserts the order and holds in the same transaction: a second buyer of the last item waits for
+the first commit and then sees the hold. The Stripe call happens after the commit, so no lock is held during the network call;
+if Stripe fails the order is `cancelled` and the holds are deleted. A hold also stops counting when its `expires_at` passes, so
+a missed webhook never locks stock. Public catalog reads use the same numbers without locking.
+
+**`POST /commerce/checkout`** (anonymous or logged in; body `{currency, lines: [{variant_id, quantity, slot_id?, expected_price?}]}`):
+prices come only from our database (`variant_price` in that currency) and are copied onto the order lines. Checks: published
+product, active variant, a price in the currency, quantity 1-10 (downloads: 1), the same variant twice is merged, services need
+a future active slot of their product (others must not send one), rate limit (`CHECKOUTS_PER_HOUR` per user or IP, counted in
+the database under an advisory lock, 429, superusers exempt). **409** `{detail: {message, lines: [{variant_id, slot_id, reason,
+message, available?, current_price?}]}}` with reasons `unavailable`, `sold_out`, `insufficient_stock`, `price_changed` (only
+when the client sent `expected_price`), `slot_unavailable`; 422 for a malformed cart or unknown currency; **503** when
+`STRIPE_SECRET_KEY` is empty or Stripe is unreachable, **502** for other Stripe errors (never a 500). Stripe session:
+`mode=payment`, inline `price_data`, order id and number in `metadata`, `customer_email` for logged-in buyers, `expires_at` = end
+of the hold (hold minutes + 60 s margin, since Stripe wants at least 30 minutes), an idempotency key per order; **shipping
+address collection and the flat rate are added only when the cart has a physical item** (a currency without a configured rate
+ships free but still collects the address). Visitor address for the rate limit: `app/core/client_ip.py` (`request.client.host`, which uvicorn takes from `X-Forwarded-For` because compose sets `FORWARDED_ALLOW_IPS` for the Traefik-only backend; on Vercel, when `VERCEL` is set, `x-vercel-forwarded-for`, then `x-real-ip`, then `x-forwarded-for`; headers are ignored elsewhere). Return URLs on `FRONTEND_HOST`: `/shop/checkout/success?session_id={CHECKOUT_SESSION_ID}`
+and `/shop/cart` (the pages are task 028).
+
+**`POST /commerce/stripe/webhook`** (no auth; the SDK's own signature check on the raw body, 5 minute tolerance; bad or missing
+signature 400, no secret configured 503). Handled events (anything else: 200 `ignored`, not stored):
+
+| Event | Effect |
+|---|---|
+| `checkout.session.completed`, `checkout.session.async_payment_succeeded` | order `paid` (for `payment_status=unpaid`, a delayed method, only the payment intent is stored and the hold stays until the async event): units subtracted from variant stock, holds deleted, email (from `customer_details`) and shipping address stored, guest orders get an access token (**hash stored**; the plain token travels only in the `order_paid` event), `order_paid` emitted after commit. A payment that arrives for an `expired` or `cancelled` order still marks it paid (the customer paid; a warning is logged) |
+| `checkout.session.expired`, `checkout.session.async_payment_failed` | pending order -> `expired`, holds deleted; a paid order is untouched |
+| `charge.refunded` | order found by payment intent (else by `metadata.order_id`); `refunded_amount` = the larger of old and new, status `refunded` when it reaches the charge amount, else `partially_refunded`; `order_refunded` emitted. Stock is not put back automatically |
+
+Idempotent: the event id is inserted (`ON CONFLICT DO NOTHING`) in the same transaction as the changes; a repeat answers 200
+`duplicate` and changes nothing, and a crash rolls both back so Stripe re-delivers. Handlers registered with
+`events.on_order_paid` / `on_order_refunded` run after the commit; their exceptions are logged, never raised. Housekeeping:
+`uv run python -m app.scripts.expire_orders` (`docs/DATABASE.md`).
+
+**Order reads:** `GET /commerce/orders` (own paid orders), `GET /commerce/orders/{number}` (owner or admin, else 404),
+`GET /commerce/orders/by-token/{token}` (guest link; unknown token 404), `GET /commerce/checkout/{session_id}/status` (success
+page polling: status, order number, currency, total); admin: `GET /commerce/admin/orders` (filters `status`, `q` number or email,
+`currency`, `created_from`, `created_to`, paging) and `GET /commerce/admin/orders/{number}`.
 
 ## Deployment
 | | Own server | Vercel |
