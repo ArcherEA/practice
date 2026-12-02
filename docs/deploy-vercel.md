@@ -59,7 +59,7 @@ No `FASTAPI_ENV` on Vercel: the settings only accept the value `development` (or
 | `DATABASE_URL` | Neon **pooled** string from step 1 |
 | `FIRST_SUPERUSER` | Admin email |
 | `FIRST_SUPERUSER_PASSWORD` | Strong password. Not `changethis`. |
-| `FRONTEND_HOST` | Your production URL, e.g. `https://<project>.vercel.app` (only used for CORS; same-origin works anyway) |
+| `FRONTEND_HOST` | Your production URL, e.g. `https://<project>.vercel.app` (CORS, and the success/cancel URLs Stripe sends buyers back to; with the commerce module set it to the public URL) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_TLS`, `EMAILS_FROM_EMAIL`, `EMAILS_FROM_NAME` | Your SMTP provider. Optional: without `SMTP_HOST` + `EMAILS_FROM_EMAIL` email features (password reset) are disabled. |
 | `SENTRY_DSN` | Optional |
 | `MODULES` | Optional. Comma-separated optional modules, e.g. `items,content`. **Add `content` to enable the blog/pages module** (its tables are migrated either way; apply the migration to Neon first, see `docs/DATABASE.md`). **Add `community` to enable comments, likes and moderation (it needs `content` too, e.g. `items,content,community`; the app refuses to start otherwise).** Apply its migration to Neon before the deploy. Unset = `items` (the demo module). `none` = Core only (an empty value is ignored). Unknown names fail at startup. |
@@ -196,6 +196,36 @@ Checked against Vercel's docs (page dated 2026-11-14): <https://vercel.com/docs/
 " -H "Accept: text/html" "$URL/login"   # 200, plain SPA shell
   ```
   If `/blog/$SLUG` shows the plain shell (title not the post's) the CDN fallback won: apply the contingency above.
+
+## Stripe payments for the commerce module (task 027)
+The commerce module sells through Stripe Checkout (hosted payment page; card data never reaches our server). Checkout and
+the webhook answer **503 "Payments are not configured"** until the keys below are set; the catalog works without them.
+Apply the task-027 migration to Neon **before** the deploy (see `docs/DATABASE.md`).
+
+1. **API key:** Stripe Dashboard > switch to **Test mode** > Developers > API keys > copy the **Secret key** (`sk_test_...`).
+   Use the live key (`sk_live_...`) only in Production, after a full test-mode run. Never commit it.
+2. **Webhook endpoint:** Developers > Webhooks > **Add endpoint**.
+   - Endpoint URL: `https://<site>/api/v1/commerce/stripe/webhook` (your production domain).
+   - Events to enable (exactly these; anything else is acknowledged and ignored):
+     `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`,
+     `checkout.session.expired`, `charge.refunded`.
+   - Copy the endpoint's **Signing secret** (`whsec_...`). Test and live mode each have their own endpoint and secret.
+3. **Vercel environment variables** (Production and Preview; use test keys for Preview):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `STRIPE_SECRET_KEY` | empty | `sk_test_...` / `sk_live_...`. Empty = checkout answers 503 |
+| `STRIPE_WEBHOOK_SECRET` | empty | `whsec_...` of the endpoint above. Empty = the webhook answers 503 (Stripe retries for up to 3 days) |
+| `SHIPPING_FLAT_RATES` | empty | flat shipping per currency in minor units, e.g. `usd:500,eur:450`; used when the cart has physical items. A currency without a rate ships free. Currencies must be in `STORE_CURRENCIES` |
+| `SHIPPING_COUNTRIES` | built-in list | ISO country codes Stripe accepts shipping addresses from, e.g. `US,DE,GB` |
+| `CHECKOUT_HOLD_MINUTES` | 30 | how long stock is reserved for a started checkout (30-1380; the Stripe session lasts as long) |
+| `CHECKOUTS_PER_HOUR` | 20 | checkouts one user (anonymous: one IP address) may start per hour; more -> 429. Superusers are exempt |
+
+4. **Refunds** are made in the Stripe dashboard (Payments > the payment > Refund); the `charge.refunded` webhook records them
+   on the order. There is no refund button in our admin.
+5. **Housekeeping:** a missed webhook never locks stock (holds expire by time). To also mark old unpaid orders as expired,
+   run `uv run python -m app.scripts.expire_orders` from `backend/` now and then (see `docs/DATABASE.md`).
+6. Local testing with the Stripe CLI: `docs/STRIPE-TESTING.md`.
 
 ## Known limits
 - **Function timeout:** `vercel.json` sets `maxDuration` 60 s. Vercel allows up to 300 s on Hobby and 800 s on Pro by default. Long AI streams (Phase 3) must stay below that, or move to the fallback in `ARCHITECTURE.md` (frontend on Vercel, API on own server; only an env var changes). Streaming responses are supported, but the connection is cut at the limit.

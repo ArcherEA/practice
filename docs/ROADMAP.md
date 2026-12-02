@@ -37,7 +37,7 @@ Each phase is split into task files in `docs/tasks/`. One task = one branch = on
   - [x] 024 Catalog backend: products (digital / physical / service), variants, prices per currency, stock, booking slots  — implemented 2026-11-23
   - [x] 025 Store admin screens
   - [x] 026 Storefront, currency switcher and cart (+ product SEO and sitemap)  — implemented 2026-11-26
-  - [ ] 027 Stripe Checkout, webhooks and orders (backend) — needs a Stripe account (test mode)
+  - [x] 027 Stripe Checkout, webhooks and orders (backend) — needs a Stripe account (test mode)
   - [ ] 028 Checkout UI, orders, downloads, bookings, admin fulfilment and order emails
   - Later: tax (Stripe Tax), coupons, refunds from our admin, reviews, product search, weekly-availability bookings
 - [ ] **Phase 5 — SaaS:** teams + billing (Stripe Billing)

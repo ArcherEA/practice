@@ -155,6 +155,138 @@ export type CategoryUpdate = {
 };
 
 /**
+ * CheckoutConflict
+ */
+export type CheckoutConflict = {
+    /**
+     * Message
+     */
+    message: string;
+    /**
+     * Lines
+     */
+    lines: Array<CheckoutProblem>;
+};
+
+/**
+ * CheckoutConflictResponse
+ *
+ * Body of a 409 from `POST /commerce/checkout`.
+ */
+export type CheckoutConflictResponse = {
+    detail: CheckoutConflict;
+};
+
+/**
+ * CheckoutCreate
+ */
+export type CheckoutCreate = {
+    /**
+     * Currency
+     */
+    currency: string;
+    /**
+     * Lines
+     */
+    lines: Array<CheckoutLine>;
+};
+
+/**
+ * CheckoutCreated
+ */
+export type CheckoutCreated = {
+    /**
+     * Checkout Url
+     *
+     * Stripe-hosted payment page to redirect to
+     */
+    checkout_url: string;
+    /**
+     * Order Number
+     */
+    order_number: string;
+};
+
+/**
+ * CheckoutLine
+ */
+export type CheckoutLine = {
+    /**
+     * Variant Id
+     */
+    variant_id: string;
+    /**
+     * Quantity
+     */
+    quantity: number;
+    /**
+     * Slot Id
+     *
+     * Required for service products, not allowed otherwise
+     */
+    slot_id?: string | null;
+    /**
+     * Expected Price
+     *
+     * The unit price the visitor saw (minor units); a different current price answers 409 `price_changed` instead of charging more
+     */
+    expected_price?: number | null;
+};
+
+/**
+ * CheckoutProblem
+ */
+export type CheckoutProblem = {
+    /**
+     * Variant Id
+     */
+    variant_id: string;
+    /**
+     * Slot Id
+     */
+    slot_id?: string | null;
+    /**
+     * Reason
+     */
+    reason: 'unavailable' | 'sold_out' | 'insufficient_stock' | 'price_changed' | 'slot_unavailable';
+    /**
+     * Message
+     */
+    message: string;
+    /**
+     * Available
+     *
+     * Units or seats still available (insufficient_stock)
+     */
+    available?: number | null;
+    /**
+     * Current Price
+     *
+     * The price now (price_changed)
+     */
+    current_price?: number | null;
+};
+
+/**
+ * CheckoutStatus
+ */
+export type CheckoutStatus = {
+    status: OrderStatus;
+    /**
+     * Order Number
+     */
+    order_number: string;
+    /**
+     * Currency
+     */
+    currency: string;
+    /**
+     * Total
+     */
+    total: number;
+};
+
+/**
  * CommentCreate
  */
 export type CommentCreate = {
@@ -732,6 +864,243 @@ export type OptionUpdate = {
      * Position
      */
     position?: number | null;
+};
+
+/**
+ * OrderAdmin
+ */
+export type OrderAdmin = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Number
+     */
+    number: string;
+    status: OrderStatus;
+    /**
+     * Email
+     */
+    email: string | null;
+    /**
+     * Currency
+     */
+    currency: string;
+    /**
+     * Subtotal
+     */
+    subtotal: number;
+    /**
+     * Shipping
+     */
+    shipping: number;
+    /**
+     * Total
+     */
+    total: number;
+    /**
+     * Refunded Amount
+     */
+    refunded_amount: number;
+    /**
+     * Shipping Address
+     */
+    shipping_address: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Paid At
+     */
+    paid_at: string | null;
+    /**
+     * Lines
+     */
+    lines: Array<OrderLinePublic>;
+    /**
+     * User Id
+     */
+    user_id: string | null;
+    /**
+     * Stripe Session Id
+     */
+    stripe_session_id: string | null;
+    /**
+     * Stripe Payment Intent Id
+     */
+    stripe_payment_intent_id: string | null;
+};
+
+/**
+ * OrderLinePublic
+ */
+export type OrderLinePublic = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Product Id
+     */
+    product_id: string | null;
+    /**
+     * Variant Id
+     */
+    variant_id: string | null;
+    /**
+     * Slot Id
+     */
+    slot_id: string | null;
+    product_type: ProductType;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Option Values
+     */
+    option_values: {
+        [key: string]: string;
+    };
+    /**
+     * Sku
+     */
+    sku: string;
+    /**
+     * Unit Price
+     */
+    unit_price: number;
+    /**
+     * Quantity
+     */
+    quantity: number;
+    /**
+     * Slot Starts At
+     */
+    slot_starts_at: string | null;
+    /**
+     * Slot Ends At
+     */
+    slot_ends_at: string | null;
+};
+
+/**
+ * OrderPublic
+ */
+export type OrderPublic = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Number
+     */
+    number: string;
+    status: OrderStatus;
+    /**
+     * Email
+     */
+    email: string | null;
+    /**
+     * Currency
+     */
+    currency: string;
+    /**
+     * Subtotal
+     */
+    subtotal: number;
+    /**
+     * Shipping
+     */
+    shipping: number;
+    /**
+     * Total
+     */
+    total: number;
+    /**
+     * Refunded Amount
+     */
+    refunded_amount: number;
+    /**
+     * Shipping Address
+     */
+    shipping_address: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Paid At
+     */
+    paid_at: string | null;
+    /**
+     * Lines
+     */
+    lines: Array<OrderLinePublic>;
+};
+
+/**
+ * OrderStatus
+ */
+export type OrderStatus = 'pending' | 'paid' | 'fulfilled' | 'cancelled' | 'expired' | 'refunded' | 'partially_refunded';
+
+/**
+ * OrderSummary
+ */
+export type OrderSummary = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Number
+     */
+    number: string;
+    status: OrderStatus;
+    /**
+     * Email
+     */
+    email: string | null;
+    /**
+     * Currency
+     */
+    currency: string;
+    /**
+     * Total
+     */
+    total: number;
+    /**
+     * Item Count
+     */
+    item_count: number;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Paid At
+     */
+    paid_at: string | null;
+};
+
+/**
+ * OrdersPublic
+ */
+export type OrdersPublic = {
+    /**
+     * Data
+     */
+    data: Array<OrderSummary>;
+    /**
+     * Count
+     */
+    count: number;
 };
 
 /**
@@ -5896,6 +6265,257 @@ export type commerceAdminUpdateSlotResponses = {
 };
 
 export type commerceAdminUpdateSlotResponse = commerceAdminUpdateSlotResponses[keyof commerceAdminUpdateSlotResponses];
+
+export type commerceReadOrdersAdminData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Skip
+         */
+        skip?: number;
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Status
+         */
+        status?: OrderStatus | null;
+        /**
+         * Q
+         *
+         * Order number or email contains
+         */
+        q?: string | null;
+        /**
+         * Currency
+         */
+        currency?: string | null;
+        /**
+         * Created From
+         *
+         * Inclusive
+         */
+        created_from?: string | null;
+        /**
+         * Created To
+         *
+         * Exclusive
+         */
+        created_to?: string | null;
+    };
+    url: '/api/v1/commerce/admin/orders';
+};
+
+export type commerceReadOrdersAdminErrors = {
+    /**
+     * Validation Error
+     */
+    422: HTTPValidationError;
+};
+
+export type commerceReadOrdersAdminError = commerceReadOrdersAdminErrors[keyof commerceReadOrdersAdminErrors];
+
+export type commerceReadOrdersAdminResponses = {
+    /**
+     * Successful Response
+     */
+    200: OrdersPublic;
+};
+
+export type commerceReadOrdersAdminResponse = commerceReadOrdersAdminResponses[keyof commerceReadOrdersAdminResponses];
+
+export type commerceReadOrderAdminData = {
+    body?: never;
+    path: {
+        /**
+         * Number
+         */
+        number: string;
+    };
+    query?: never;
+    url: '/api/v1/commerce/admin/orders/{number}';
+};
+
+export type commerceReadOrderAdminErrors = {
+    /**
+     * Validation Error
+     */
+    422: HTTPValidationError;
+};
+
+export type commerceReadOrderAdminError = commerceReadOrderAdminErrors[keyof commerceReadOrderAdminErrors];
+
+export type commerceReadOrderAdminResponses = {
+    /**
+     * Successful Response
+     */
+    200: OrderAdmin;
+};
+
+export type commerceReadOrderAdminResponse = commerceReadOrderAdminResponses[keyof commerceReadOrderAdminResponses];
+
+export type commerceCreateCheckoutData = {
+    body: CheckoutCreate;
+    path?: never;
+    query?: never;
+    url: '/api/v1/commerce/checkout';
+};
+
+export type commerceCreateCheckoutErrors = {
+    /**
+     * Lines that are no longer available or changed price
+     */
+    409: CheckoutConflictResponse;
+    /**
+     * Validation Error
+     */
+    422: HTTPValidationError;
+    /**
+     * Too many checkouts
+     */
+    429: unknown;
+    /**
+     * Payments are not configured or Stripe is unavailable
+     */
+    503: unknown;
+};
+
+export type commerceCreateCheckoutError = commerceCreateCheckoutErrors[keyof commerceCreateCheckoutErrors];
+
+export type commerceCreateCheckoutResponses = {
+    /**
+     * Successful Response
+     */
+    200: CheckoutCreated;
+};
+
+export type commerceCreateCheckoutResponse = commerceCreateCheckoutResponses[keyof commerceCreateCheckoutResponses];
+
+export type commerceReadCheckoutStatusData = {
+    body?: never;
+    path: {
+        /**
+         * Session Id
+         */
+        session_id: string;
+    };
+    query?: never;
+    url: '/api/v1/commerce/checkout/{session_id}/status';
+};
+
+export type commerceReadCheckoutStatusErrors = {
+    /**
+     * Validation Error
+     */
+    422: HTTPValidationError;
+};
+
+export type commerceReadCheckoutStatusError = commerceReadCheckoutStatusErrors[keyof commerceReadCheckoutStatusErrors];
+
+export type commerceReadCheckoutStatusResponses = {
+    /**
+     * Successful Response
+     */
+    200: CheckoutStatus;
+};
+
+export type commerceReadCheckoutStatusResponse = commerceReadCheckoutStatusResponses[keyof commerceReadCheckoutStatusResponses];
+
+export type commerceReadMyOrdersData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Skip
+         */
+        skip?: number;
+        /**
+         * Limit
+         */
+        limit?: number;
+    };
+    url: '/api/v1/commerce/orders';
+};
+
+export type commerceReadMyOrdersErrors = {
+    /**
+     * Validation Error
+     */
+    422: HTTPValidationError;
+};
+
+export type commerceReadMyOrdersError = commerceReadMyOrdersErrors[keyof commerceReadMyOrdersErrors];
+
+export type commerceReadMyOrdersResponses = {
+    /**
+     * Successful Response
+     */
+    200: OrdersPublic;
+};
+
+export type commerceReadMyOrdersResponse = commerceReadMyOrdersResponses[keyof commerceReadMyOrdersResponses];
+
+export type commerceReadOrderByTokenData = {
+    body?: never;
+    path: {
+        /**
+         * Token
+         */
+        token: string;
+    };
+    query?: never;
+    url: '/api/v1/commerce/orders/by-token/{token}';
+};
+
+export type commerceReadOrderByTokenErrors = {
+    /**
+     * Validation Error
+     */
+    422: HTTPValidationError;
+};
+
+export type commerceReadOrderByTokenError = commerceReadOrderByTokenErrors[keyof commerceReadOrderByTokenErrors];
+
+export type commerceReadOrderByTokenResponses = {
+    /**
+     * Successful Response
+     */
+    200: OrderPublic;
+};
+
+export type commerceReadOrderByTokenResponse = commerceReadOrderByTokenResponses[keyof commerceReadOrderByTokenResponses];
+
+export type commerceReadOrderData = {
+    body?: never;
+    path: {
+        /**
+         * Number
+         */
+        number: string;
+    };
+    query?: never;
+    url: '/api/v1/commerce/orders/{number}';
+};
+
+export type commerceReadOrderErrors = {
+    /**
+     * Validation Error
+     */
+    422: HTTPValidationError;
+};
+
+export type commerceReadOrderError = commerceReadOrderErrors[keyof commerceReadOrderErrors];
+
+export type commerceReadOrderResponses = {
+    /**
+     * Successful Response
+     */
+    200: OrderPublic;
+};
+
+export type commerceReadOrderResponse = commerceReadOrderResponses[keyof commerceReadOrderResponses];
 
 export type commerceReadStoreConfigData = {
     body?: never;

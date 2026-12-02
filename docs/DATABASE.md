@@ -74,6 +74,7 @@ There is no scheduler; run these by hand or from any cron / scheduled job with t
 ```powershell
 uv run python -m app.scripts.cleanup_files          # pending uploads older than 24 hours (object and row)
 uv run python -m app.scripts.cleanup_notifications  # community notifications older than 90 days
+uv run python -m app.scripts.expire_orders          # commerce: unpaid checkouts whose Stripe session ended over 1 hour ago -> expired, holds removed
 ```
 
 **Migrations with data (task 015):** `bddc69df7d01` adds `user.username` as nullable, fills it for every existing user in
