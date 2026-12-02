@@ -127,7 +127,7 @@ def test_product_slugs_avoid_storefront_pages(
     commerce_client: TestClient, admin: Headers
 ) -> None:
     # /shop/cart and /shop/category/<slug> are storefront pages, not products.
-    for reserved in ("cart", "Category"):
+    for reserved in ("cart", "Category", "checkout"):
         product = make_product(commerce_client, admin, slug=reserved)
         assert product["slug"] != reserved.lower()
         assert product["slug"].startswith(f"{reserved.lower()}-")

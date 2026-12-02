@@ -167,7 +167,7 @@ def get_own_pending_product_file(
 
 # Product slugs that would collide with the storefront's static pages
 # (`/shop/cart`, `/shop/category/<slug>`); treated as taken, so they get a suffix.
-RESERVED_PRODUCT_SLUGS = frozenset({"cart", "category"})
+RESERVED_PRODUCT_SLUGS = frozenset({"cart", "category", "checkout"})
 
 
 def _slug_for(
