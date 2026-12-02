@@ -580,3 +580,9 @@ def test_admin_order_list_filter_and_detail(
             commerce_client.get(f"{url}/{number}", headers=headers).status_code == 403
         )
     assert commerce_client.get(url).status_code == 401
+
+
+def test_expire_orders_command_runs() -> None:
+    from app.scripts.expire_orders import main
+
+    assert main() >= 0
