@@ -1,7 +1,7 @@
 services:
 
   proxy:
-    image: traefik:v3.7
+    image: traefik:v3.8
     volumes:
       # Add Docker as a mounted volume, so that Traefik can read the labels of other services
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -18,7 +18,7 @@ services:
       - --log
 
   db:
-    image: postgres:18
+    image: postgres:19
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d app"]
       interval: 10s
@@ -50,7 +50,7 @@ services:
   # MinIO's community repository is archived (see docs/DECISIONS.md D14). The backend
   # only speaks the S3 API, so this can be swapped for any S3 server.
   storage:
-    image: chrislusf/seaweedfs:4.54
+    image: chrislusf/seaweedfs:4.59
     command:
       - mini
       - -dir=/data
@@ -71,7 +71,7 @@ services:
 
   # One-shot: makes sure the bucket exists and lets the browser PUT/GET from FRONTEND_HOST.
   storage-init:
-    image: amazon/aws-cli:2.42.1
+    image: amazon/aws-cli:2.44.8
     depends_on:
       storage:
         condition: service_healthy
